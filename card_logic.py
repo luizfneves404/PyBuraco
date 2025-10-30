@@ -113,6 +113,12 @@ class Stack:
 
         return self.cards[-quantity:]
 
+    def deal_cards(self, quantity: int) -> list[Card]:
+        """Deal cards from the top of the stack, removing them."""
+        cards = self.take_top_cards(quantity)
+        self.cards = self.cards[:-quantity] if quantity <= len(self.cards) else []
+        return cards
+
     def take_all_cards(self) -> list[Card]:
         cards = self.cards
         self.cards = []
@@ -137,18 +143,18 @@ class Deck(Stack):
         for suit in ["C", "O", "P", "E"]:
             cards.extend(Card(rank, suit) for rank in range(1, 14))  # 1-13
 
-        super().__init__(self, cards, False, False)
+        super().__init__(cards, False, False)
         self.shuffle()
 
 
 class Hand(Stack):
     def __init__(self):
-        super().__init__(self, [], False, False)
+        super().__init__([], False, False)
 
 
 class BuyingStack(Stack):
     def __init__(self, cards_list: list[Card]):
-        super().__init__(self, cards_list, False, False)
+        super().__init__(cards_list, False, False)
 
     def buy(self) -> Card:
         if self.is_empty():
@@ -159,7 +165,7 @@ class BuyingStack(Stack):
 
 class TrashStack(Stack):
     def __init__(self):
-        super().__init__(self, [], True, True)
+        super().__init__([], True, True)
 
     # if buying from trash, you have to get all the cards in the trash
     def buy(self) -> list[Card]:
@@ -171,7 +177,7 @@ class TrashStack(Stack):
 
 class Morto(Stack):
     def __init__(self, cards_list: list[Card]):
-        super().__init__(self, cards_list, False, False)
+        super().__init__(cards_list, False, False)
 
     def take(self) -> list[Card]:
         if self.is_empty():
@@ -186,7 +192,7 @@ class Sequence(Stack):
         if len(cards_list) < 3:
             raise ValueError("Sequence must have at least 3 cards")
 
-        super().__init__(self, cards_list, True, False)
+        super().__init__(cards_list, True, False)
 
         # TODO check_if_can_be_sequence()
 
@@ -204,6 +210,6 @@ class Sequence(Stack):
             if self.get_bottom_card().rank - 1 == rank:
                 self.add_card_on_bottom(card)
             elif self.get_top_card().rank + 1 == rank:
-                self.append_card(card)
+                self.add_card_on_top(card)
             else:
                 raise ValueError("Card cannot enter this sequence")
