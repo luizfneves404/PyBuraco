@@ -101,14 +101,63 @@ class BuracoGame:
         team_index = 0 if self.player_now in self.team_1 else 1
         if self.batidas[team_index] == 0:
             self.batidas[team_index] += 1
-            self.player_now.add_stack(self.mortos.pop())
+            if len(self.mortos) > 0:
+                self.player_now.add_stack(self.mortos.pop())
             return False
         else:
             self.end_game()
             return True
 
     def end_game(self) -> None:
-        pass
+        """End game and calculate scores."""
+        print("\n=== Game Over ===")
+        self.calculate_scores()
+
+    def calculate_scores(self) -> None:
+        """Calculate and display final scores."""
+        print("\n=== Final Scores ===")
+        for i, player in enumerate(self.players):
+            team_index = 0 if player in self.team_1 else 1
+            table_side = self.table_sides[team_index]
+
+            total_points = 0
+            canastras = 0
+            clean_canastras = 0
+
+            for meld in table_side:
+                meld_points = sum(self.card_points(card) for card in meld.cards)
+                total_points += meld_points
+
+                if len(meld.cards) >= 7:
+                    canastras += 1
+                    # Check if clean (no wildcards)
+                    has_wildcard = any(card.is_wildcard() for card in meld.cards)
+                    if not has_wildcard:
+                        clean_canastras += 1
+                        total_points += 200  # Clean canastra bonus
+                    else:
+                        total_points += 100  # Dirty canastra bonus
+
+            # Penalty for cards left in hand
+            hand_penalty = sum(self.card_points(card) for card in player.hand.cards)
+            total_points -= hand_penalty
+
+            print(
+                f"{player.name}: {total_points} points ({canastras} canastras, {clean_canastras} clean)"
+            )
+
+    def card_points(self, card: Card) -> int:
+        """Return point value of a card."""
+        if card.rank is None:  # Joker
+            return 50
+        elif card.rank.value >= 4 and card.rank.value <= 7:
+            return 5
+        elif card.rank in [Rank.ACE, Rank.JACK, Rank.QUEEN, Rank.KING]:
+            return 10
+        elif card.rank in [Rank.TWO, Rank.THREE]:
+            return 20
+        else:
+            return 0
 
     def play_game(self) -> None:
         # main game loop
@@ -162,13 +211,29 @@ class BuracoGame:
             self.table_sides[team_index].append(Meld(cards_to_be_added))
 
     def player_discards(self) -> None:
-        card_to_be_discarded = self.player_now.take_card_by_name(
-            *parse_card_name(
-                input("Qual carta você quer descartar? (Ex: '7P' para 7 de paus) ")
+        """Player discards one card to the trash stack."""
+        if self.player_now.hand.is_empty():
+            return  # Player has no cards to discard
+
+        try:
+            card_name_string = input(
+                "Qual carta você quer descartar? (Ex: '7P' para 7 de paus) "
             )
-        )
-        if card_to_be_discarded is not None:
-            self.trash_stack.add_card_on_top(card_to_be_discarded)
+            card_to_be_discarded = self.player_now.take_card_by_name(
+                *parse_card_name(card_name_string)
+            )
+            if card_to_be_discarded is not None:
+                self.trash_stack.add_card_on_top(card_to_be_discarded)
+            else:
+                print("Card not found in hand. Discarding first card.")
+                if not self.player_now.hand.is_empty():
+                    card = self.player_now.hand.take_top_card()
+                    self.trash_stack.add_card_on_top(card)
+        except (ValueError, IndexError) as e:
+            print(f"Error discarding card: {e}. Discarding first card.")
+            if not self.player_now.hand.is_empty():
+                card = self.player_now.hand.take_top_card()
+                self.trash_stack.add_card_on_top(card)
 
     def take_cards_to_be_added(self) -> list[Card]:
         cards_to_be_added: list[Card | None] = []
@@ -214,7 +279,11 @@ class BuracoGame:
             choice = input(
                 "\nYou quer: baixar um jogo novo ('b'), adicionar cartas em um jogo ('a') ou só descartar ('d')? "
             )
-            if choice in [PlayerAction.NEW_MELD.value, PlayerAction.ADD_TO_MELD.value, PlayerAction.DISCARD.value]:
+            if choice in [
+                PlayerAction.NEW_MELD.value,
+                PlayerAction.ADD_TO_MELD.value,
+                PlayerAction.DISCARD.value,
+            ]:
                 return PlayerAction(choice)
             else:
                 print("Choose either 'b', 'a' or 'd'")
@@ -241,7 +310,10 @@ class BuracoGame:
     def get_player_buy_decision(self) -> PlayerBuyDecision:
         while True:
             choice = input("\nComprar do monte ('m') ou do lixo ('l')? ")
-            if choice in [PlayerBuyDecision.BUYING_STACK.value, PlayerBuyDecision.TRASH_STACK.value]:
+            if choice in [
+                PlayerBuyDecision.BUYING_STACK.value,
+                PlayerBuyDecision.TRASH_STACK.value,
+            ]:
                 return PlayerBuyDecision(choice)
             else:
                 print("Choose either 'l' or 'm'")
