@@ -1,0 +1,5 @@
+{
+  "agentCanUpdateSnapshot": true,
+  "install": "source .venv/bin/activate && uv sync",
+  "start": "python main.py"
+}
