@@ -2,55 +2,71 @@
 also known as Canastra.
 """
 
-import random
 from card_logic import (
-    Stack,
-    Morto,
-    Deck,
-    Hand,
     BuyingStack,
+    Card,
+    Deck,
+    Meld,
+    Morto,
+    Stack,
     TrashStack,
     parse_card_name,
 )
+from enums import PlayerAction, PlayerBuyDecision, Rank, Suit
 
 
 class Player:
-    def __init__(self, name):
-        self.name = name
-        self.hand = Hand()
+    def __init__(self, name: str) -> None:
+        self.name: str = name
+        self.hand: Stack = Stack()
 
-    def append_card(self, card):
+    def add_card(self, card: Card) -> None:
         self.hand.add_card_on_top(card)
 
-    def append_cards(self, cards_list):
+    def add_cards(self, cards_list: list[Card]) -> None:
         self.hand.add_cards_on_top(cards_list)
 
-    def append_stack(self, stack):
-        self.append_cards(stack.take_all_cards())
+    def add_stack(self, stack: Stack) -> None:
+        self.add_cards(stack.take_all_cards())
 
-    def pick_card_by_name(self, rank, suit):
+    def take_card_by_name(
+        self,
+        rank: Rank | None,
+        suit: Suit | None,
+    ) -> Card | None:
         return self.hand.take_card_by_name(rank, suit)
 
-    def get_cards(self):
+    def get_cards(self) -> list[Card]:
         return self.hand.cards
 
+    def get_card_names(self) -> list[str]:
+        return self.hand.get_card_names()
 
-class TableSide(list):
-    def add_sequence(self, sequence):
-        if len(sequence) < 3:
-            raise Exception("Sequence must have at least 3 cards")
-        self.append(sequence)
+    def is_batido(self) -> bool:
+        return self.hand.is_empty()
+
+    def sort_hand(self) -> None:
+        print(f"Before sorting: {self.hand.get_card_names()}")
+        self.hand.sort()
+        print(f"After sorting: {self.hand.get_card_names()}")
 
 
 class BuracoGame:
-    def __init__(self, is_four_player):
-        deck1 = Deck()
-        deck2 = Deck()
-        self.big_deck = Stack(deck1.cards + deck2.cards, False, False)
+    def __init__(self, is_four_player: bool) -> None:
+        self.big_deck: Stack = Stack(
+            Deck().take_all_cards() + Deck().take_all_cards(), False, False
+        )
+        self.big_deck.shuffle()
 
-        self.is_four_player = is_four_player
-        if self.is_four_player == False:
-            self.players = [Player("Jack"), Player("Bob")]
+        self.table_sides: list[list[Meld]] = [[], []]
+
+        self.is_four_player: bool = is_four_player
+        if self.is_four_player is False:
+            self.players: list[Player] = [Player("Jack"), Player("Bob")]
+
+            self.team_1: list[Player] = [self.players[0]]
+            self.team_2: list[Player] = [self.players[1]]
+
         else:
             self.players = [
                 Player("Jack"),
@@ -58,23 +74,92 @@ class BuracoGame:
                 Player("James"),
                 Player("Barbara"),
             ]
+            self.team_1 = [self.players[0], self.players[2]]
+            self.team_2 = [self.players[1], self.players[3]]
 
         for player in self.players:
-            player.append_cards(self.big_deck.deal_cards(11))
+            player.add_cards(self.big_deck.take_top_cards(11))
+            player.sort_hand()
 
-        self.mortos = [
-            Morto(self.big_deck.deal_cards(11)),
-            Morto(self.big_deck.deal_cards(11)),
+        self.mortos: list[Morto] = [
+            Morto(self.big_deck.take_top_cards(11)),
+            Morto(self.big_deck.take_top_cards(11)),
         ]
 
-        self.buying_stack = BuyingStack(self.big_deck.take_all_cards())
-        self.trash_stack = TrashStack()
+        self.buying_stack: BuyingStack = BuyingStack(self.big_deck.take_all_cards())
+        self.trash_stack: TrashStack = TrashStack()
 
-        self.table_sides = [TableSide(), TableSide()]
+        self.player_now: Player = self.players[0]
+        self.batidas: list[int] = [0, 0]
 
-        self.player_now = self.players[0]
+    def batida(self) -> bool:
+        """ran when a player is batido (has no cards)
 
-    def play_game(self):
+        Returns:
+            bool: whether or not the game has ended
+        """
+        team_index = 0 if self.player_now in self.team_1 else 1
+        if self.batidas[team_index] == 0:
+            self.batidas[team_index] += 1
+            if len(self.mortos) > 0:
+                self.player_now.add_stack(self.mortos.pop())
+            return False
+        else:
+            self.end_game()
+            return True
+
+    def end_game(self) -> None:
+        """End game and calculate scores."""
+        print("\n=== Game Over ===")
+        self.calculate_scores()
+
+    def calculate_scores(self) -> None:
+        """Calculate and display final scores."""
+        print("\n=== Final Scores ===")
+        for i, player in enumerate(self.players):
+            team_index = 0 if player in self.team_1 else 1
+            table_side = self.table_sides[team_index]
+
+            total_points = 0
+            canastras = 0
+            clean_canastras = 0
+
+            for meld in table_side:
+                meld_points = sum(self.card_points(card) for card in meld.cards)
+                total_points += meld_points
+
+                if len(meld.cards) >= 7:
+                    canastras += 1
+                    # Check if clean (no wildcards)
+                    has_wildcard = any(card.is_wildcard() for card in meld.cards)
+                    if not has_wildcard:
+                        clean_canastras += 1
+                        total_points += 200  # Clean canastra bonus
+                    else:
+                        total_points += 100  # Dirty canastra bonus
+
+            # Penalty for cards left in hand
+            hand_penalty = sum(self.card_points(card) for card in player.hand.cards)
+            total_points -= hand_penalty
+
+            print(
+                f"{player.name}: {total_points} points ({canastras} canastras, {clean_canastras} clean)"
+            )
+
+    def card_points(self, card: Card) -> int:
+        """Return point value of a card."""
+        if card.rank is None:  # Joker
+            return 50
+        elif card.rank.value >= 4 and card.rank.value <= 7:
+            return 5
+        elif card.rank in [Rank.ACE, Rank.JACK, Rank.QUEEN, Rank.KING]:
+            return 10
+        elif card.rank in [Rank.TWO, Rank.THREE]:
+            return 20
+        else:
+            return 0
+
+    def play_game(self) -> None:
         # main game loop
         while True:
             for player in self.players:
@@ -84,280 +169,198 @@ class BuracoGame:
 
                 player_buy_decision = self.get_player_buy_decision()
 
-                if player_buy_decision == "m":
-                    self.buy_from_buying_stack()
+                if player_buy_decision == PlayerBuyDecision.BUYING_STACK:
+                    if self.buy_from_buying_stack():
+                        return
                 else:
                     self.buy_from_trash_stack()
 
                 self.situation_report()
+
                 self.play_turn()
 
+                if self.player_now.is_batido():
+                    if self.batida():
+                        return
+                    self.situation_report()
+                    self.play_turn()
+
                 self.player_discards()
-                
-                # Check if player has no cards left (batida)
-                if len(self.player_now.hand.cards) == 0:
-                    self.handle_batida()
 
-    def get_table_side_index(self) -> int:
-        """Get the table side index for the current player."""
-        if self.is_four_player:
-            # Players 0,1 share side 0; players 2,3 share side 1
-            return 0 if self.players.index(self.player_now) < 2 else 1
-        else:
-            # Players 0,1 have sides 0,1 respectively
-            return self.players.index(self.player_now)
+                # sourcery skip: merge-nested-ifs
+                if self.player_now.is_batido():
+                    if self.batida():
+                        return
+                    self.situation_report()
 
-    def play_turn(self):
+    def play_turn(self) -> None:
         player_action = self.get_player_action()
-        if player_action == "b":
-            self.create_new_sequence()
-        elif player_action == "a":
-            self.add_cards_to_sequence()
-        # 'd' means discard only, so no action needed here
+        team_index = 0 if self.player_now in self.team_1 else 1
 
-    def create_new_sequence(self):
-        """Allow player to create a new sequence from their hand."""
-        print("Creating a new sequence. Enter at least 3 cards (format: 'rank-suit', e.g., '7-P').")
-        cards_list = []
-        
-        while len(cards_list) < 3:
-            card_name_string = input(f"Card {len(cards_list) + 1} (need at least 3): ")
-            try:
-                rank, suit = parse_card_name(card_name_string)
-                card = self.player_now.pick_card_by_name(rank, suit)
-                if card is None:
-                    print(f"Card {card_name_string} not found in hand.")
-                    continue
-                cards_list.append(card)
-            except (ValueError, IndexError) as e:
-                print(f"Invalid card format: {e}")
-        
-        while True:
-            more = input("Add another card (or 'p' to place sequence): ")
-            if more.lower() == "p":
-                break
-            try:
-                rank, suit = parse_card_name(more)
-                card = self.player_now.pick_card_by_name(rank, suit)
-                if card is None:
-                    print(f"Card {more} not found in hand.")
-                    continue
-                cards_list.append(card)
-            except (ValueError, IndexError) as e:
-                print(f"Invalid card format: {e}")
-        
-        try:
-            # Sort cards by rank to ensure sequence order
-            cards_list.sort(key=lambda c: c.rank)
-            # Validate all cards are same suit (basic validation)
-            suits = {card.suit for card in cards_list}
-            if len(suits) > 1:
-                print("Error: All cards in a sequence must be the same suit.")
-                self.player_now.append_cards(cards_list)
-                return
-            
-            from card_logic import Sequence
-            sequence = Sequence(cards_list)
-            table_side_index = self.get_table_side_index()
-            self.table_sides[table_side_index].add_sequence(sequence)
-            print(f"Sequence created with {len(cards_list)} cards.")
-        except ValueError as e:
-            print(f"Cannot create sequence: {e}")
-            # Return cards to hand
-            self.player_now.append_cards(cards_list)
+        if player_action == PlayerAction.ADD_TO_MELD:
+            # get the cards to be added, while removing them from the player's hand
+            cards_to_be_added = self.take_cards_to_be_added()
+            # get the meld to be added to
+            meld_to_be_added_to = self.get_meld_to_be_added_to()
+            # add the cards to the meld
+            meld_to_be_added_to.add_cards(cards_to_be_added)
 
-    def add_cards_to_sequence(self):
-        """Allow player to add cards to an existing sequence."""
-        table_side_index = self.get_table_side_index()
-        table_side = self.table_sides[table_side_index]
-        
-        if len(table_side) == 0:
-            print("No sequences available to add cards to.")
-            return
-        
-        # Show available sequences
-        print("Available sequences:")
-        for i, seq in enumerate(table_side):
-            print(f"  {i}: {[str(c) for c in seq.cards]}")
-        
+        elif player_action == PlayerAction.NEW_MELD:
+            # get the cards to be added, while removing them from the player's hand
+            cards_to_be_added = self.take_cards_to_be_added()
+            self.table_sides[team_index].append(Meld(cards_to_be_added))
+
+    def player_discards(self) -> None:
+        """Player discards one card to the trash stack."""
+        if self.player_now.hand.is_empty():
+            return  # Player has no cards to discard
+
         try:
-            seq_index = int(input("Which sequence (enter index)? "))
-            if seq_index < 0 or seq_index >= len(table_side):
-                print("Invalid sequence index.")
-                return
-            
-            sequence = table_side[seq_index]
-            card_name_string = input("Card to add (format: 'rank-suit'): ")
-            rank, suit = parse_card_name(card_name_string)
-            card = self.player_now.pick_card_by_name(rank, suit)
-            
-            if card is None:
-                print("Card not found in hand.")
-                return
-            
-            sequence.add_card(card)
-            print(f"Added {card} to sequence.")
+            card_name_string = input(
+                "Qual carta você quer descartar? (Ex: '7P' para 7 de paus) "
+            )
+            card_to_be_discarded = self.player_now.take_card_by_name(
+                *parse_card_name(card_name_string)
+            )
+            if card_to_be_discarded is not None:
+                self.trash_stack.add_card_on_top(card_to_be_discarded)
+            else:
+                print("Card not found in hand. Discarding first card.")
+                if not self.player_now.hand.is_empty():
+                    card = self.player_now.hand.take_top_card()
+                    self.trash_stack.add_card_on_top(card)
         except (ValueError, IndexError) as e:
-            print(f"Error: {e}")
+            print(f"Error discarding card: {e}. Discarding first card.")
+            if not self.player_now.hand.is_empty():
+                card = self.player_now.hand.take_top_card()
+                self.trash_stack.add_card_on_top(card)
 
-    def get_player_action(self):
+    def take_cards_to_be_added(self) -> list[Card]:
+        cards_to_be_added: list[Card | None] = []
+
+        card_name_string = input(
+            "Digite a carta que deseja selecionar. (Ex: '7P' para 7 de paus) "
+        )
+
+        if card_name_string == "p":
+            return [card for card in cards_to_be_added if card is not None]
+        else:
+            cards_to_be_added.append(
+                self.player_now.take_card_by_name(*parse_card_name(card_name_string))
+            )
+
+        while card_name_string != "p":
+            card_name_string = input(
+                "Se quiser adicionar mais uma, só digitar. Se quiser parar, digite 'p'. "
+            )
+
+            if card_name_string == "p":
+                return [card for card in cards_to_be_added if card is not None]
+            else:
+                cards_to_be_added.append(
+                    self.player_now.take_card_by_name(
+                        *parse_card_name(card_name_string)
+                    )
+                )
+
+        return [card for card in cards_to_be_added if card is not None]
+
+    def get_meld_to_be_added_to(self) -> Meld:
+        # list all of the melds in the table side of the person that is playing (player_now), numbering them
+        print("Jogos no seu lado da mesa:")
+        team_index = 0 if self.player_now in self.team_1 else 1
+        for i, meld in enumerate(self.table_sides[team_index]):
+            print(f"{i}: {meld}")
+
+        return self.table_sides[team_index][int(input("A qual você quer adicionar? "))]
+
+    def get_player_action(self) -> PlayerAction:
         while True:
             choice = input(
-                "Você quer: baixar um jogo novo ('b'), adicionar cartas em um jogo ('a') ou só descartar ('d')?"
+                "\nYou quer: baixar um jogo novo ('b'), adicionar cartas em um jogo ('a') ou só descartar ('d')? "
             )
-            if choice in ["b", "a", "d"]:
-                return choice
+            if choice in [
+                PlayerAction.NEW_MELD.value,
+                PlayerAction.ADD_TO_MELD.value,
+                PlayerAction.DISCARD.value,
+            ]:
+                return PlayerAction(choice)
             else:
-                raise Exception("Choose either 'b', 'a' or 'd'")
+                print("Choose either 'b', 'a' or 'd'")
 
-    def situation_report(self):
+    def situation_report(self) -> None:
         player_now = self.player_now
-        print(f"Player {player_now.name}")
-        print(f"Cards in hand: {player_now.get_cards()}")
-        print(f"Cards in trash: {self.trash_stack.get_cards()}")
+        player_now.sort_hand()
+        print("\n")
+        print(f"Vez do jogador {player_now.name}")
+        # print cartas na mão as a string separated by spaces
+        print(f"Cartas na mão: {' '.join(player_now.get_card_names())}")
+        # print jogos na mesa as a string separated by spaces
+        team_index = 0 if self.player_now in self.team_1 else 1
+        print(
+            f"Jogos na mesa: {' '.join(str(meld) for meld in self.table_sides[team_index])}"
+        )
 
-    def get_player_buy_decision(self):
+        # print lixo
+        if self.trash_stack.is_empty():
+            print("Lixo vazio")
+        else:
+            print(f"Cartas no lixo: {' '.join(self.trash_stack.get_card_names())}")
+
+    def get_player_buy_decision(self) -> PlayerBuyDecision:
         while True:
-            choice = input("Comprar do monte ('m') ou do lixo ('l')?")
-            if choice in ["l", "m"]:
-                return choice
+            choice = input("\nComprar do monte ('m') ou do lixo ('l')? ")
+            if choice in [
+                PlayerBuyDecision.BUYING_STACK.value,
+                PlayerBuyDecision.TRASH_STACK.value,
+            ]:
+                return PlayerBuyDecision(choice)
             else:
-                raise Exception("Choose either 'l' or 'm'")
+                print("Choose either 'l' or 'm'")
 
-    def buy_from_buying_stack(self):
+    def buy_from_buying_stack(self) -> bool:
+        """buys from buying stack
+
+        Returns:
+            bool: whether the game has ended or not
+        """
         player_now = self.player_now
         while True:
             if self.buying_stack.get_size() > 0:
                 card = self.buying_stack.buy()
-                player_now.append_card(card)
-                print(f"Player {player_now.name} bought {card}")
-                return
+                player_now.add_card(card)
+                print(f"\nJogador {player_now.name} comprou {card}")
+                return False
 
-            elif self.mortos_are_empty():
-                self.end_game_empty()
-                return
-
-            else:
+            elif not self.mortos_are_empty():
                 self.morto_becomes_buying_stack()
 
-    def buy_from_trash_stack(self):
+            else:
+                self.end_game()
+                return True
+
+    def buy_from_trash_stack(self) -> None:
         player_now = self.player_now
-        player_now.append_cards(self.trash_stack.buy())
-        print(f"Player {player_now.name} bought from trash stack")
+        player_now.add_cards(self.trash_stack.buy())
+        print(f"\nJogador {player_now.name} comprou do lixo")
         return
 
     def mortos_are_empty(self) -> bool:
         return self.mortos[0].is_empty() and self.mortos[1].is_empty()
 
-    def end_game_empty(self):
-        """End game when buying stack runs out and mortos are empty."""
-        print("Game over - buying stack empty and mortos empty")
-        self.calculate_scores()
-        exit(0)
-
-    def end_game_batida(self):
-        """End game when a player/pair gets their second batida."""
-        print(f"Game over - {self.player_now.name} got second batida!")
-        self.calculate_scores()
-        exit(0)
-
-    def calculate_scores(self):
-        """Calculate and display final scores."""
-        print("\n=== Final Scores ===")
-        for i, player in enumerate(self.players):
-            table_side_index = 0 if (not self.is_four_player and i == 0) or (self.is_four_player and i < 2) else 1
-            table_side = self.table_sides[table_side_index]
-            
-            total_points = 0
-            canastras = 0
-            clean_canastras = 0
-            
-            for sequence in table_side:
-                seq_points = sum(self.card_points(card) for card in sequence.cards)
-                total_points += seq_points
-                
-                if len(sequence.cards) >= 7:
-                    canastras += 1
-                    # Check if clean (no jokers or 2s as placeholders)
-                    has_joker_or_two = any(card.rank == 2 or (card.rank == 0 and card.suit == "J") for card in sequence.cards)
-                    if not has_joker_or_two:
-                        clean_canastras += 1
-                        total_points += 200  # Clean canastra bonus
-                    else:
-                        total_points += 100  # Dirty canastra bonus
-            
-            # Penalty for cards left in hand
-            hand_penalty = sum(self.card_points(card) for card in player.hand.cards)
-            total_points -= hand_penalty
-            
-            print(f"{player.name}: {total_points} points ({canastras} canastras, {clean_canastras} clean)")
-
-    def card_points(self, card) -> int:
-        """Return point value of a card."""
-        if card.rank >= 4 and card.rank <= 7:
-            return 5
-        elif card.rank == 1 or card.rank == 11 or card.rank == 12 or card.rank == 13:
-            return 10
-        elif card.rank == 2 or card.rank == 3:
-            return 20
-        else:
-            return 0
-
-    def morto_becomes_buying_stack(self):
+    def morto_becomes_buying_stack(self) -> None:
         if self.mortos[0].is_empty():
-            self.buying_stack.append_stack(self.mortos[1])
+            self.buying_stack.add_stack_on_top(self.mortos[1])
         else:
-            self.buying_stack.append_stack(self.mortos[0])
+            self.buying_stack.add_stack_on_top(self.mortos[0])
 
-    def player_discards(self):
-        """Player discards one card to the trash stack."""
-        if len(self.player_now.hand.cards) == 0:
-            return  # Player has no cards to discard
-        
-        print(f"Your hand: {[str(c) for c in self.player_now.hand.cards]}")
-        card_name_string = input("Card to discard (format: 'rank-suit'): ")
-        
-        try:
-            rank, suit = parse_card_name(card_name_string)
-            card = self.player_now.pick_card_by_name(rank, suit)
-            
-            if card is None:
-                print("Card not found in hand. Discarding first card.")
-                card = self.player_now.hand.take_top_card()
-            
-            self.trash_stack.add_card_on_top(card)
-            print(f"Discarded {card}")
-        except (ValueError, IndexError) as e:
-            print(f"Error discarding card: {e}. Discarding first card.")
-            if len(self.player_now.hand.cards) > 0:
-                card = self.player_now.hand.take_top_card()
-                self.trash_stack.add_card_on_top(card)
-
-    def handle_batida(self):
-        """Handle when a player runs out of cards (batida)."""
-        player_index = self.players.index(self.player_now)
-        table_side_index = self.get_table_side_index()
-        
-        # Check if this player/pair already got a morto
-        if not hasattr(self, 'first_batida_player'):
-            # First batida - give morto
-            self.first_batida_player = table_side_index
-            self.give_morto()
-            print(f"Player {self.player_now.name} got the first morto!")
-        elif self.first_batida_player == table_side_index:
-            # Same player/pair got second batida - game ends
-            self.end_game_batida()
-        else:
-            # Other player/pair got morto - game continues
-            self.second_batida_player = table_side_index
-            self.give_morto()
-            print(f"Player {self.player_now.name} got the second morto!")
-
-    def give_morto(self):
-        """Give a morto to the current player."""
+    def give_morto(self) -> None:
         player_now = self.player_now
         if self.mortos[0].is_empty():
-            if not self.mortos[1].is_empty():
-                player_now.append_stack(self.mortos[1])
+            player_now.add_stack(self.mortos[1])
         else:
-            player_now.append_stack(self.mortos[0])
+            player_now.add_stack(self.mortos[0])
+
+
+jogo = BuracoGame(False)
+jogo.play_game()
